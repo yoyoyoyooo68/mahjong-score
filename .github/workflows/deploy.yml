@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 24
       # テストは Node の標準機能だけで動くので、依存のインストールは不要
-      - run: node --test tests/
+      - run: node --test tests/mahjong.test.ts
       - uses: actions/upload-pages-artifact@v5
         with:
           path: docs
