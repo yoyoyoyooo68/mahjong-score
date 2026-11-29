@@ -1,0 +1,98 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* 紙と墨を基調に、色は牌の色（萬=朱、筒=藍、索=竹）と卓の緑だけ */
+    --paper: #ffffff;
+    --wash: #f6f5f2;
+    --line: #e7e5e0;
+    --ink: #2b2a27;
+    --sub: #7d7a72;
+    --felt: #1f5c4a;
+    --felt-soft: #e6efeb;
+    --shu: #b23a2e;
+    --shu-soft: #f8e9e6;
+    --ai: #2c4f8c;
+    --take: #2e7148;
+    --tile-face: #fffefa;
+    --tile-side: #ddd4bf;
+
+    --background: 0 0% 100%;
+    --foreground: 45 4% 16%;
+    --card: 0 0% 100%;
+    --card-foreground: 45 4% 16%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 45 4% 16%;
+    --primary: 163 50% 24%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 45 12% 95%;
+    --secondary-foreground: 45 4% 16%;
+    --muted: 45 12% 95%;
+    --muted-foreground: 44 4% 47%;
+    --accent: 45 12% 95%;
+    --accent-foreground: 45 4% 16%;
+    --destructive: 5 59% 44%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 43 9% 89%;
+    --input: 43 9% 89%;
+    --ring: 163 50% 24%;
+    --radius: 0.375rem;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-background text-ink font-sans;
+    font-feature-settings: "palt" 1;
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+}
+
+@layer components {
+  /* 牌：象牙色の面＋白い胴＋緑の背（実物の牌の断面） */
+  .tile {
+    @apply relative inline-block shrink-0 select-none;
+    margin-bottom: 5px;
+    border-radius: 4px;
+    background: linear-gradient(180deg, #fffefa 0%, #fbf6ea 100%);
+    border: 1px solid #d7ccb3;
+    box-shadow:
+      inset 0 -1px 0 rgba(160, 140, 100, 0.18),
+      0 2px 0 #ece3cd,
+      0 3px 0 #d9cfb6,
+      0 5px 0 #1f5c4a,
+      0 6px 3px rgba(43, 42, 39, 0.18);
+  }
+  .tile-thin {
+    margin-bottom: 3px;
+    box-shadow:
+      0 1px 0 #ece3cd,
+      0 3px 0 #1f5c4a,
+      0 4px 2px rgba(43, 42, 39, 0.15);
+  }
+  .tile-back {
+    background: linear-gradient(180deg, #2a7059 0%, #1f5c4a 100%);
+    border-color: #18493b;
+  }
+  .tile-sideways {
+    transform: rotate(-90deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
