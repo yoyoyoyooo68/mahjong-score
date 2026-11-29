@@ -23,6 +23,7 @@ export interface Rules {
   kazoe: boolean // 数え役満
   doubleYakuman: boolean // ダブル役満
   renpuFu: 2 | 4 // 連風牌の雀頭
+  sanma: boolean // 三人麻雀（2〜8萬なし・チーなし・北抜き・ツモ損）
 }
 
 export const DEFAULT_RULES: Rules = {
@@ -32,7 +33,12 @@ export const DEFAULT_RULES: Rules = {
   kazoe: true,
   doubleYakuman: true,
   renpuFu: 4,
+  sanma: false,
 }
+
+export const playerCount = (rules: Rules) => (rules.sanma ? 3 : 4)
+// 三人麻雀で使わない牌（2〜8萬）
+export const isSanmaCut = (t: Tile) => t >= 1 && t <= 7
 
 export interface Situation {
   tsumo: boolean
@@ -50,6 +56,7 @@ export interface HandInput {
   win: HandTile | null
   dora: Tile[] // ドラ表示牌
   ura: Tile[] // 裏ドラ表示牌
+  kita?: number // 三人麻雀で抜いた北の枚数
   situation: Situation
 }
 
@@ -114,7 +121,10 @@ export function tileName(t: Tile, red = false): string {
   return `${red ? '赤' : ''}${(t % 9) + 1}${SUIT_NAMES[suitOf(t)]}`
 }
 
-export function doraFromIndicator(t: Tile): Tile {
+export function doraFromIndicator(t: Tile, sanma = false): Tile {
+  // 三人麻雀では 1萬 の次は 9萬、9萬 の次は 1萬
+  if (sanma && t === 0) return 8
+  if (sanma && t === 8) return 0
   if (t < 27) return suitOf(t) * 9 + (((t % 9) + 1) % 9)
   if (t <= 30) return 27 + ((t - 27 + 1) % 4)
   return 31 + ((t - 31 + 1) % 3)
@@ -208,38 +218,46 @@ function limitOf(han: number, fu: number, yakumanMult: number, rules: Rules) {
   return { base, limit: null }
 }
 
-export function paymentOf(base: number, dealer: boolean, tsumo: boolean): Payment {
+// players が 3 のときはツモ損（北家の分はだれも払わない）
+export function paymentOf(base: number, dealer: boolean, tsumo: boolean, players = 4): Payment {
   if (!tsumo) {
     const ron = ceil100(base * (dealer ? 6 : 4))
     return { ron, total: ron }
   }
   if (dealer) {
     const each = ceil100(base * 2)
-    return { childPays: each, total: each * 3 }
+    return { childPays: each, total: each * (players - 1) }
   }
   const d = ceil100(base * 2)
   const c = ceil100(base)
-  return { dealerPays: d, childPays: c, total: d + c * 2 }
+  return { dealerPays: d, childPays: c, total: d + c * (players - 2) }
 }
 
 export function scoreFromHanFu(han: number, fu: number, yakumanMult: number, dealer: boolean, tsumo: boolean, rules: Rules) {
   const { base, limit } = limitOf(han, fu, yakumanMult, rules)
-  return { base, limit, payment: paymentOf(base, dealer, tsumo) }
+  return { base, limit, payment: paymentOf(base, dealer, tsumo, playerCount(rules)) }
 }
 
 // ---------- ドラ ----------
 
 function doraYaku(input: HandInput, counts: number[], rules: Rules): Yaku[] {
   const out: Yaku[] = []
-  const d = input.dora.reduce((s, ind) => s + counts[doraFromIndicator(ind)], 0)
+  const kita = rules.sanma ? input.kita ?? 0 : 0
+  // 抜いた北も、北がドラならドラとして数える
+  const hits = (ind: Tile) => {
+    const t = doraFromIndicator(ind, rules.sanma)
+    return counts[t] + (t === 30 ? kita : 0)
+  }
+  const d = input.dora.reduce((s, ind) => s + hits(ind), 0)
   if (d > 0) out.push({ name: 'ドラ', han: d })
   if (rules.aka) {
     const aka =
       input.hand.filter((h) => h.red).length + (input.win?.red ? 1 : 0) + input.melds.reduce((s, m) => s + m.red, 0)
     if (aka > 0) out.push({ name: '赤ドラ', han: aka })
   }
+  if (kita > 0) out.push({ name: '抜きドラ', han: kita })
   if (input.situation.riichi > 0) {
-    const u = input.ura.reduce((s, ind) => s + counts[doraFromIndicator(ind)], 0)
+    const u = input.ura.reduce((s, ind) => s + hits(ind), 0)
     if (u > 0) out.push({ name: '裏ドラ', han: u })
   }
   return out
@@ -305,12 +323,18 @@ function better(a: ScoreResult | ScoreError | null, b: ScoreResult | ScoreError)
 
 // ---------- 入力チェック ----------
 
-export function validate(input: HandInput): string | null {
+export function validate(input: HandInput, rules?: Rules): string | null {
   const need = 13 - input.melds.length * 3
   if (input.hand.length < need) return `手牌があと${need - input.hand.length}枚必要です。`
   if (input.hand.length > need) return `手牌が${input.hand.length - need}枚多すぎます。鳴いた牌は手牌に入れません。`
   if (!input.win) return '和了牌を選んでください。'
   const c = countAll(input)
+  if (rules?.sanma) {
+    if (input.melds.some((m) => m.type === 'chi')) return '三人麻雀ではチーはできません。'
+    const cut = c.findIndex((n, t) => n > 0 && isSanmaCut(t))
+    if (cut >= 0) return `三人麻雀では${tileName(cut)}を使いません。`
+    if (c[30] + (input.kita ?? 0) > 4) return '北が5枚以上あります。抜いた北の枚数も確認してください。'
+  }
   const over = c.findIndex((n) => n > 4)
   if (over >= 0) return `${tileName(over)}が5枚以上あります。`
   return null
@@ -319,7 +343,7 @@ export function validate(input: HandInput): string | null {
 // ---------- メイン ----------
 
 export function calculate(input: HandInput, ctx: Context, rules: Rules): ScoreResult | ScoreError {
-  const err = validate(input)
+  const err = validate(input, rules)
   if (err) return { ok: false, reason: err }
   const win = input.win!.t
   const counts = countAll(input)

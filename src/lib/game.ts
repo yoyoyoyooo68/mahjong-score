@@ -1,6 +1,6 @@
 // 対局の進行：記録（イベント）を先頭から再生して、持ち点や局を毎回計算し直す。
 // こうしておくと、途中の記録を直しても後ろの点数が自動でそろう。
-import { calculate, ceil100, paymentOf, scoreFromHanFu, WIND_NAMES } from './mahjong.ts'
+import { calculate, ceil100, paymentOf, playerCount, scoreFromHanFu, WIND_NAMES } from './mahjong.ts'
 import type { HandInput, Rules, ScoreError, ScoreResult } from './mahjong.ts'
 
 export interface GameSettings {
@@ -45,7 +45,7 @@ export type GameEvent = WinEvent | DrawEvent
 
 export interface RoundState {
   round: number // 0 東, 1 南, 2 西...
-  kyoku: number // 0-3（親の席番号と同じ）
+  kyoku: number // 0-3（親の席番号と同じ。三人麻雀は 0-2）
   honba: number
   pot: number // 供託リーチ棒（点）
 }
@@ -72,7 +72,7 @@ export const PAO_YAKU = ['大三元', '大四喜', '四槓子']
 
 export const roundLabel = (r: RoundState) => `${WIND_NAMES[r.round % 4]}${r.kyoku + 1}局`
 
-export const seatWindOf = (player: number, dealer: number) => (player - dealer + 4) % 4
+export const seatWindOf = (player: number, dealer: number, n = 4) => (player - dealer + n) % n
 
 export function winResult(w: WinEntry, tsumo: boolean, r: RoundState, rules: Rules): ScoreResult | ScoreError {
   const dealer = w.winner === r.kyoku
@@ -94,7 +94,7 @@ export function winResult(w: WinEntry, tsumo: boolean, r: RoundState, rules: Rul
     }
   }
   const hand: HandInput = { ...w.hand, situation: { ...w.hand.situation, tsumo } }
-  return calculate(hand, { seatWind: seatWindOf(w.winner, r.kyoku), roundWind: r.round % 4, dealer }, rules)
+  return calculate(hand, { seatWind: seatWindOf(w.winner, r.kyoku, playerCount(rules)), roundWind: r.round % 4, dealer }, rules)
 }
 
 export const entryRiichi = (w: WinEntry) => (w.mode === 'manual' ? w.manual.riichi : w.hand.situation.riichi > 0)
@@ -107,12 +107,13 @@ export function paoMultOf(w: WinEntry, res: ScoreResult): number {
 }
 
 // 放銃者から見て、次に打つ人から順に並べる（頭ハネの順）
-export const byTurnFrom = (loser: number) => (a: WinEntry, b: WinEntry) =>
-  ((a.winner - loser + 4) % 4) - ((b.winner - loser + 4) % 4)
+export const byTurnFrom = (loser: number, n = 4) => (a: WinEntry, b: WinEntry) =>
+  ((a.winner - loser + n) % n) - ((b.winner - loser + n) % n)
 
 // 1つの記録を適用したときの点数の動き
 export function applyEvent(ev: GameEvent, r: RoundState, rules: Rules) {
-  const deltas = [0, 0, 0, 0]
+  const n = playerCount(rules)
+  const deltas = new Array(n).fill(0)
   let pot = r.pot
   const pay = (from: number, to: number, amount: number) => {
     deltas[from] -= amount
@@ -134,7 +135,7 @@ export function applyEvent(ev: GameEvent, r: RoundState, rules: Rules) {
     const tsumo = ev.loser === null
     results = ev.wins.map((w) => winResult(w, tsumo, r, rules))
     // 本場と供託は、頭ハネで一番目の人だけがもらう
-    const order = tsumo ? ev.wins : [...ev.wins].sort(byTurnFrom(ev.loser!))
+    const order = tsumo ? ev.wins : [...ev.wins].sort(byTurnFrom(ev.loser!, n))
     order.forEach((w, rank) => {
       const res = results[ev.wins.indexOf(w)]
       if (!res.ok) return
@@ -143,13 +144,14 @@ export function applyEvent(ev: GameEvent, r: RoundState, rules: Rules) {
       const paoMult = paoMultOf(w, res)
       const restMult = res.yakumanMult - paoMult
       // 責任払いの分（ロン相当の満額）
-      const paoFull = paoMult > 0 ? paymentOf(8000 * paoMult, dealerWin, false).ron! : 0
+      const paoFull = paoMult > 0 ? paymentOf(8000 * paoMult, dealerWin, false, n).ron! : 0
       // 責任払い以外の分
-      const rest = paoMult > 0 ? (restMult > 0 ? paymentOf(8000 * restMult, dealerWin, tsumo) : null) : res.payment
+      const rest = paoMult > 0 ? (restMult > 0 ? paymentOf(8000 * restMult, dealerWin, tsumo, n) : null) : res.payment
 
       if (tsumo) {
-        if (paoMult > 0) pay(w.pao!, w.winner, paoFull + honba * 300)
-        for (let i = 0; i < 4; i++) {
+        // 本場はツモなら1人100点ずつ（三人麻雀は2人なので200点）
+        if (paoMult > 0) pay(w.pao!, w.winner, paoFull + honba * 100 * (n - 1))
+        for (let i = 0; i < n; i++) {
           if (i === w.winner || !rest) continue
           const part = i === r.kyoku ? rest.dealerPays ?? rest.childPays! : rest.childPays!
           pay(i, w.winner, part + (paoMult > 0 ? 0 : honba * 100))
@@ -170,7 +172,7 @@ export function applyEvent(ev: GameEvent, r: RoundState, rules: Rules) {
       }
     })
     const renchan = ev.wins.some((w) => w.winner === r.kyoku)
-    next = renchan ? { ...r, honba: r.honba + 1, pot } : advance({ ...r, pot }, 0)
+    next = renchan ? { ...r, honba: r.honba + 1, pot } : advance({ ...r, pot }, 0, n)
   } else if (ev.abortive) {
     next = { ...r, honba: r.honba + 1, pot }
   } else {
@@ -178,30 +180,33 @@ export function applyEvent(ev: GameEvent, r: RoundState, rules: Rules) {
     if (nagashi.length > 0) {
       // 流し満貫：満貫のツモと同じ支払い（本場・供託はなし）。ノーテン罰符は払わない
       nagashi.forEach((p) => {
-        const m = paymentOf(2000, p === r.kyoku, true)
-        for (let i = 0; i < 4; i++) {
+        const m = paymentOf(2000, p === r.kyoku, true, n)
+        for (let i = 0; i < n; i++) {
           if (i === p) continue
           pay(i, p, i === r.kyoku ? m.dealerPays ?? m.childPays! : m.childPays!)
         }
       })
     } else {
-      const n = ev.tenpai.length
-      if (n > 0 && n < 4) {
-        for (let i = 0; i < 4; i++) deltas[i] += ev.tenpai.includes(i) ? 3000 / n : -3000 / (4 - n)
+      // ノーテン罰符：4人は場に3000点、3人は場に2000点
+      const k = ev.tenpai.length
+      const pool = n === 3 ? 2000 : 3000
+      if (k > 0 && k < n) {
+        for (let i = 0; i < n; i++) deltas[i] += ev.tenpai.includes(i) ? pool / k : -pool / (n - k)
       }
     }
-    next = ev.tenpai.includes(r.kyoku) ? { ...r, honba: r.honba + 1, pot } : advance({ ...r, pot }, r.honba + 1)
+    next = ev.tenpai.includes(r.kyoku) ? { ...r, honba: r.honba + 1, pot } : advance({ ...r, pot }, r.honba + 1, n)
   }
   return { deltas, results, next }
 }
 
-function advance(r: RoundState, honba: number): RoundState {
+function advance(r: RoundState, honba: number, n: number): RoundState {
   const kyoku = r.kyoku + 1
-  return kyoku > 3 ? { ...r, round: r.round + 1, kyoku: 0, honba } : { ...r, kyoku, honba }
+  return kyoku > n - 1 ? { ...r, round: r.round + 1, kyoku: 0, honba } : { ...r, kyoku, honba }
 }
 
 export function replay(events: GameEvent[], settings: GameSettings): GameView {
-  let scores = [0, 1, 2, 3].map(() => settings.startPoints)
+  const n = playerCount(settings.rules)
+  let scores = new Array(n).fill(settings.startPoints)
   let r: RoundState = { round: 0, kyoku: 0, honba: 0, pot: 0 }
   const history: Replayed[] = []
   let ended = false
@@ -219,7 +224,7 @@ export function replay(events: GameEvent[], settings: GameSettings): GameView {
       endReason = '持ち点がマイナスになった人がいるので終了です（トビ）。'
     } else if (r.round >= lastRound) {
       ended = true
-      endReason = `${settings.length === 'tonpu' ? '東' : '南'}4局が終わりました。`
+      endReason = `${settings.length === 'tonpu' ? '東' : '南'}${n}局が終わりました。`
     } else {
       ended = false
       endReason = null

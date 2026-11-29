@@ -18,7 +18,7 @@ export function ScoreTable({ view, players }: { view: GameView; players: string[
       style={{ gridTemplateAreas: "'. t .' 'l c r' '. b .'", gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
     >
       {players.map((name, i) => {
-        const wind = seatWindOf(i, dealer)
+        const wind = seatWindOf(i, dealer, players.length)
         const delta = last?.deltas[i] ?? 0
         return (
           <section
@@ -77,7 +77,7 @@ export function describe(h: Replayed, players: string[]) {
   if (e.type === 'draw') {
     if (e.abortive) return { title: '途中流局', detail: '' }
     const t = e.tenpai.map((p) => players[p])
-    const tenpai = t.length === 0 ? '全員ノーテン' : t.length === 4 ? '全員テンパイ' : `テンパイ ${t.join('、')}`
+    const tenpai = t.length === 0 ? '全員ノーテン' : t.length === players.length ? '全員テンパイ' : `テンパイ ${t.join('、')}`
     const nagashi = e.nagashi ?? []
     if (nagashi.length) return { title: `流し満貫 ${nagashi.map((p) => players[p]).join('、')}`, detail: tenpai }
     return { title: '流局', detail: tenpai }

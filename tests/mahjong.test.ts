@@ -136,3 +136,51 @@ test('流し満貫：満貫ツモの支払い、親テンパイなら連荘', ()
   assert.deepEqual(v.history[0].deltas, [-4000, 8000, -2000, -2000])
   assert.equal(v.current.kyoku, 0); assert.equal(v.current.honba, 1)
 })
+
+// ---------- 三人麻雀 ----------
+const S3 = { ...DEFAULT_RULES, sanma: true }
+const settings3 = { length: 'hanchan' as const, startPoints: 35000, tobi: true, rules: S3 }
+const manualWin3 = (winner: number, loser: number | null, han: number, fu: number): WinEvent => ({
+  type: 'win',
+  loser,
+  otherRiichi: [],
+  wins: [{ winner, mode: 'manual', hand: hand('', '1m'), manual: { han, fu, yakumanMult: 0, riichi: false }, pao: null }],
+})
+
+test('三麻：子の満貫ツモはツモ損で 2000/4000 の計6000', () => {
+  const v = replay([manualWin3(1, null, 5, 30)], settings3)
+  assert.deepEqual(v.history[0].deltas, [-4000, 6000, -2000])
+})
+test('三麻：親の満貫ツモは 4000オールで計8000', () => {
+  const v = replay([manualWin3(0, null, 5, 30)], settings3)
+  assert.deepEqual(v.history[0].deltas, [8000, -4000, -4000])
+  assert.equal(v.current.honba, 1)
+})
+test('三麻：親は3人で回り、南3局で終わる', () => {
+  const evs = [1, 2, 0, 1, 2, 0].map((w) => manualWin3(w, (w + 1) % 3, 1, 30))
+  const v = replay(evs.slice(0, 3), settings3)
+  assert.equal(v.current.round, 1)
+  assert.equal(v.current.kyoku, 0)
+  const end = replay(evs, settings3)
+  assert.ok(end.ended)
+})
+test('三麻：ノーテン罰符は場に2000点', () => {
+  const d = (tenpai: number[]): DrawEvent => ({ type: 'draw', abortive: false, tenpai, riichi: [], nagashi: [] })
+  assert.deepEqual(replay([d([1])], settings3).history[0].deltas, [-1000, 2000, -1000])
+  assert.deepEqual(replay([d([0, 1])], settings3).history[0].deltas, [1000, 1000, -2000])
+})
+test('三麻：抜きドラと 1萬→9萬 のドラ', () => {
+  const ctx = { seatWind: 1, roundWind: 0, dealer: false }
+  const h = { ...hand('99m234p567p11z789s', '9m', { s: { riichi: 1 }, dora: [0] }), kita: 2 }
+  // 手: 99m(3枚目で刻子) 234p 567p 789s 東東 → 立直 + ドラ3(9萬×3) + 抜きドラ2
+  const r = calculate(h, ctx, S3) as any
+  assert.ok(r.ok, r.reason)
+  const names = Object.fromEntries(r.yaku.map((y: any) => [y.name, y.han]))
+  assert.equal(names['ドラ'], 3)
+  assert.equal(names['抜きドラ'], 2)
+})
+test('三麻：2〜8萬とチーは使えない', () => {
+  const ctx = { seatWind: 1, roundWind: 0, dealer: false }
+  const r = calculate(hand('234m567p23488s67s', '5s', { s: { riichi: 1 } }), ctx, S3) as any
+  assert.equal(r.ok, false)
+})

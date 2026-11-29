@@ -8,7 +8,9 @@ import {
   canChi,
   countAll,
   doraFromIndicator,
+  isSanmaCut,
   meldTiles,
+  playerCount,
   WIND_NAMES,
 } from '@/lib/mahjong'
 import type { HandInput, HandTile, Meld, MeldType, ScoreResult, Situation } from '@/lib/mahjong'
@@ -33,7 +35,7 @@ export function newEntry(winner: number, from?: WinEntry): WinEntry {
   return {
     winner,
     mode: 'tiles',
-    hand: { ...EMPTY_HAND, dora: from?.hand.dora ?? [], ura: from?.hand.ura ?? [], situation: { ...emptySituation } },
+    hand: { ...EMPTY_HAND, dora: from?.hand.dora ?? [], ura: from?.hand.ura ?? [], kita: 0, situation: { ...emptySituation } },
     manual: { han: 1, fu: 30, yakumanMult: 0, riichi: false },
     pao: null,
   }
@@ -96,13 +98,13 @@ function sanitizeEntry(w: WinEntry, tsumo: boolean): WinEntry {
   }
 }
 
-function sanitize(ev: WinEvent): WinEvent {
+function sanitize(ev: WinEvent, n: number): WinEvent {
   const tsumo = ev.loser === null
   const winners = ev.wins.map((w) => w.winner)
   const wins = ev.wins.map((w) => sanitizeEntry(w, tsumo))
   return {
     ...ev,
-    wins: tsumo || ev.loser === -1 ? wins : [...wins].sort(byTurnFrom(ev.loser!)),
+    wins: tsumo || ev.loser === -1 ? wins : [...wins].sort(byTurnFrom(ev.loser!, n)),
     otherRiichi: ev.otherRiichi.filter((p) => !winners.includes(p)),
   }
 }
@@ -116,6 +118,8 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
   const [notice, setNotice] = useState<string | null>(null)
   const [winnerNotice, setWinnerNotice] = useState<string | null>(null)
   const rules = settings.rules
+  const sanma = rules.sanma
+  const n = playerCount(rules)
   const dealer = round.kyoku
   const activeIdx = Math.min(active, Math.max(0, ev.wins.length - 1))
   const entry: WinEntry | undefined = ev.wins[activeIdx]
@@ -166,8 +170,9 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
   const used = useMemo(() => {
     const c = countAll(h)
     ;[...h.dora, ...h.ura].forEach((t) => c[t]++)
+    c[30] += sanma ? h.kita ?? 0 : 0
     return c
-  }, [h])
+  }, [h, sanma])
   const redUsed = (suit: number) =>
     h.hand.some((x) => x.red && Math.floor(x.t / 9) === suit) ||
     (h.win?.red && Math.floor(h.win.t / 9) === suit) ||
@@ -176,6 +181,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
   const pick = (t: number, red: boolean) => {
     setNotice(null)
     if (meldMode) {
+      if (sanma && isSanmaCut(t)) return
       if (meldMode === 'chi' && !canChi(t)) {
         setNotice('チーは数牌で、七までの牌を選んでください。')
         return
@@ -199,7 +205,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
       setTarget('hand')
       return
     }
-    if (used[t] >= 4) return
+    if (used[t] >= 4 || (sanma && isSanmaCut(t))) return
     if (target === 'hand') {
       if (h.hand.length >= need) {
         setNotice(`手牌は${need}枚です。和了牌は「和了牌」の欄に入れてください。`)
@@ -220,7 +226,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
     }
   }
 
-  const clean = sanitize(ev)
+  const clean = sanitize(ev, n)
   const ready = ev.wins.length > 0 && ev.loser !== -1
   const preview = ready ? applyEvent(clean, round, rules) : null
   // clean は頭ハネ順に並び替えているので、winner で対応づける
@@ -305,7 +311,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
                   disabled={ev.loser === i}
                   onClick={() => chooseWinner(i)}
                 >
-                  <span className="font-tile text-xs text-sub">{WIND_NAMES[seatWindOf(i, dealer)]}</span>
+                  <span className="font-tile text-xs text-sub">{WIND_NAMES[seatWindOf(i, dealer, n)]}</span>
                   {name}
                 </Chip>
               ))}
@@ -433,7 +439,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
                     ))}
                     {h.melds.length < 4 && (
                       <div className="flex gap-1.5">
-                        {(Object.keys(MELD_LABEL) as MeldType[]).map((k) => (
+                        {(Object.keys(MELD_LABEL) as MeldType[]).filter((k) => !(sanma && k === 'chi')).map((k) => (
                           <Chip
                             key={k}
                             active={meldMode === k}
@@ -470,7 +476,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
 
                 <Slot
                   label="ドラ表示牌"
-                  hint={<DoraHint list={h.dora} />}
+                  hint={<DoraHint list={h.dora} sanma={sanma} />}
                   active={target === 'dora' && !meldMode}
                   onFocus={() => {
                     setTarget('dora')
@@ -491,7 +497,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
                 {h.situation.riichi > 0 && (
                   <Slot
                     label="裏ドラ表示牌"
-                    hint={<DoraHint list={h.ura} />}
+                    hint={<DoraHint list={h.ura} sanma={sanma} />}
                     active={target === 'ura' && !meldMode}
                     onFocus={() => {
                       setTarget('ura')
@@ -511,6 +517,20 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
                 )}
               </div>
 
+
+              {sanma && (
+                <Field label="抜きドラ（北）" hint="抜いた北の枚数。1枚につき1翻のドラになります">
+                  <Segmented
+                    value={String(h.kita ?? 0)}
+                    onChange={(v) => setHand((x) => ({ ...x, kita: Number(v) }))}
+                    options={[0, 1, 2, 3, 4].map((k) => ({
+                      value: String(k),
+                      label: k === 0 ? 'なし' : `${k}枚`,
+                      disabled: k > 0 && used[30] - (h.kita ?? 0) + k > 4,
+                    }))}
+                  />
+                </Field>
+              )}
 
               <Field label="和了ったときの状況" hint="当てはまるものを選んでください">
                 <div className="flex flex-wrap gap-2">
@@ -624,6 +644,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
           <Palette
             used={used}
             aka={rules.aka}
+            sanma={sanma}
             redUsed={redUsed}
             onPick={pick}
             caption={
@@ -802,14 +823,15 @@ function MeldView({
   )
 }
 
-function DoraHint({ list }: { list: number[] }) {
+function DoraHint({ list, sanma }: { list: number[]; sanma: boolean }) {
   if (!list.length) return <>次の牌がドラ</>
-  return <>ドラは {list.map((t) => tileLabel(doraFromIndicator(t))).join('、')}</>
+  return <>ドラは {list.map((t) => tileLabel(doraFromIndicator(t, sanma))).join('、')}</>
 }
 
 function Palette({
   used,
   aka,
+  sanma,
   redUsed,
   onPick,
   caption,
@@ -817,13 +839,14 @@ function Palette({
 }: {
   used: number[]
   aka: boolean
+  sanma: boolean
   redUsed: (suit: number) => boolean | undefined
   onPick: (t: number, red: boolean) => void
   caption: string
   notice: string | null
 }) {
   const rows = [
-    { label: '萬子', tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8], suit: 0 },
+    { label: '萬子', tiles: sanma ? [0, 8] : [0, 1, 2, 3, 4, 5, 6, 7, 8], suit: 0 },
     { label: '筒子', tiles: [9, 10, 11, 12, 13, 14, 15, 16, 17], suit: 1 },
     { label: '索子', tiles: [18, 19, 20, 21, 22, 23, 24, 25, 26], suit: 2 },
     { label: '字牌', tiles: [27, 28, 29, 30, 31, 32, 33], suit: 3 },
@@ -841,7 +864,7 @@ function Palette({
               {r.tiles.map((t) => (
                 <PaletteTile key={t} t={t} disabled={used[t] >= 4} onClick={() => onPick(t, false)} />
               ))}
-              {aka && r.suit < 3 && (
+              {aka && r.suit < 3 && !(sanma && r.suit === 0) && (
                 <PaletteTile
                   t={r.suit * 9 + 4}
                   red

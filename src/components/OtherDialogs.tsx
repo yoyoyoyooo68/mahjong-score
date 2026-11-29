@@ -102,10 +102,15 @@ export function DrawDialog({
           />
           {ev.abortive ? (
             <p className="text-sm leading-relaxed text-sub">
-              九種九牌・四風連打・四家立直・四開槓・三家和（3人が同時にロン）などで局が流れたときに選びます。点数は動かず、親はそのままで本場が1つ増えます。
+              {players.length === 3
+                ? '九種九牌・四開槓などで局が流れたときに選びます。'
+                : '九種九牌・四風連打・四家立直・四開槓・三家和（3人が同時にロン）などで局が流れたときに選びます。'}点数は動かず、親はそのままで本場が1つ増えます。
             </p>
           ) : (
-            <Field label="テンパイしていた人" hint="ノーテンの人がテンパイの人へ合計3,000点を払います">
+            <Field
+              label="テンパイしていた人"
+              hint={`ノーテンの人がテンパイの人へ合計${players.length === 3 ? '2,000' : '3,000'}点を払います`}
+            >
               <div className="flex flex-wrap gap-2">
                 {players.map((name, i) => (
                   <Chip key={i} active={ev.tenpai.includes(i)} onClick={() => setEv({ ...ev, tenpai: toggle(ev.tenpai, i) })}>
@@ -147,7 +152,12 @@ export function DrawDialog({
           </Field>
           <div>
             <h4 className="mb-2 text-xs font-bold text-sub">点数の動き</h4>
-            <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-md bg-wash px-4 py-3 sm:grid-cols-4">
+            <ul
+              className={cn(
+                'grid gap-x-6 gap-y-1.5 rounded-md bg-wash px-4 py-3',
+                players.length === 3 ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4',
+              )}
+            >
               {players.map((name, i) => (
                 <li key={i} className="text-sm">
                   <span className="block truncate text-xs text-sub">{name}</span>
@@ -281,7 +291,8 @@ export function SetupDialog({
   onStart: (names: string[], settings: GameSettings) => void
   onClose: () => void
 }) {
-  const [names, setNames] = useState(initialNames)
+  const [names, setNames] = useState([...initialNames, '', '', '', ''].slice(0, 4))
+  const [count, setCount] = useState<3 | 4>(initialSettings.rules.sanma ? 3 : 4)
   const [length, setLength] = useState(initialSettings.length)
   const [points, setPoints] = useState(String(initialSettings.startPoints))
   const pts = Number(points)
@@ -296,12 +307,28 @@ export function SetupDialog({
         <div className="px-7 pb-2 pt-7">
           <DialogTitle className="font-tile text-2xl font-extrabold">対局をはじめる</DialogTitle>
           <DialogDescription className="mt-2 text-sm leading-relaxed text-sub">
-            座っている順に名前を入れてください。最初の親（起家）から反時計回りです。空欄ならAさん〜Dさんになります。
+            座っている順に名前を入れてください。最初の親（起家）から反時計回りです。空欄なら{count === 3 ? 'Aさん〜Cさん' : 'Aさん〜Dさん'}になります。
           </DialogDescription>
         </div>
         <div className="space-y-6 px-7 py-5">
+          <Field label="人数" hint={count === 3 ? '2〜8萬を抜いて遊びます。チーはなし、北は抜きドラです' : undefined}>
+            <Segmented
+              value={String(count)}
+              onChange={(v) => {
+                const c = Number(v) as 3 | 4
+                setCount(c)
+                // 持ち点を変えていなければ、人数に合った点に入れ替える
+                if (c === 3 && points === '25000') setPoints('35000')
+                if (c === 4 && points === '35000') setPoints('25000')
+              }}
+              options={[
+                { value: '4', label: '4人' },
+                { value: '3', label: '3人（三麻）' },
+              ]}
+            />
+          </Field>
           <div className="space-y-2">
-            {names.map((n, i) => (
+            {names.slice(0, count).map((n, i) => (
               <label key={i} className="flex items-center gap-3">
                 <span className="w-6 font-tile text-lg font-extrabold text-sub">{'東南西北'[i]}</span>
                 <input
@@ -344,8 +371,8 @@ export function SetupDialog({
           saveLabel="はじめる"
           onSave={() =>
             onStart(
-              names.map((n, i) => n.trim() || DEFAULT_NAMES[i]),
-              { ...initialSettings, length, startPoints: pts },
+              names.slice(0, count).map((n, i) => n.trim() || DEFAULT_NAMES[i]),
+              { ...initialSettings, length, startPoints: pts, rules: { ...initialSettings.rules, sanma: count === 3 } },
             )
           }
         />
