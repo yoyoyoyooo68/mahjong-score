@@ -34,7 +34,7 @@ export function Tile({ t, red, size = 'md', className, dim }: Props) {
       role="img"
       aria-label={tileLabel(t, red)}
     >
-      <svg viewBox="0 0 30 40" className="h-full w-full" aria-hidden="true">
+      <svg viewBox="0 0 30 40" className="pointer-events-none h-full w-full select-none" aria-hidden="true">
         <Face t={t} red={!!red} />
       </svg>
     </span>

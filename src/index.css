@@ -63,6 +63,8 @@
   /* 牌：象牙色の面＋白い胴＋緑の背（実物の牌の断面） */
   .tile {
     @apply relative inline-block shrink-0 select-none;
+    /* 牌の中の文字（SVG の text）で文字カーソルに切り替わらないようにする */
+    cursor: inherit;
     margin-bottom: 5px;
     border-radius: 4px;
     background: linear-gradient(180deg, #fffefa 0%, #fbf6ea 100%);

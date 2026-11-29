@@ -878,12 +878,18 @@ function PaletteTile({
       onClick={onClick}
       aria-label={tileLabel(t, red)}
       className={cn(
-        'rounded-[5px] transition-transform active:translate-y-[2px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-felt',
-        !disabled && 'hover:-translate-y-[2px]',
+        // ボタン自体は動かさず、中の牌だけ浮かせる（ボタンが動くとマウスが外れてホバーが点滅するため）
+        'group rounded-[5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-felt disabled:cursor-not-allowed',
         className,
       )}
     >
-      <Tile t={t} red={red} dim={disabled} size="sm" />
+      <Tile
+        t={t}
+        red={red}
+        dim={disabled}
+        size="sm"
+        className={cn('transition-transform group-active:translate-y-[1px]', !disabled && 'group-hover:-translate-y-[2px]')}
+      />
     </button>
   )
 }
