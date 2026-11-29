@@ -77,6 +77,7 @@ const SECTIONS = [
   { id: 'how', label: '点数の出し方' },
   { id: 'fu', label: '符の数え方' },
   { id: 'table', label: '点数早見表' },
+  { id: 'special', label: '特別なケース' },
 ]
 
 export function Hints({ rules }: { rules: Rules }) {
@@ -94,7 +95,7 @@ export function Hints({ rules }: { rules: Rules }) {
         </ul>
       </nav>
 
-      <article className="min-w-0 flex-1 space-y-16">
+      <article className="flex min-w-0 flex-1 flex-col gap-16">
         <section id="yaku" className="scroll-mt-24">
           <h2 className="font-tile text-[28px] font-extrabold">役一覧</h2>
           <p className="mt-3 max-w-[64ch] text-[15px] leading-[1.9] text-sub">
@@ -209,6 +210,31 @@ export function Hints({ rules }: { rules: Rules }) {
           <p className="mt-4 max-w-[64ch] text-sm leading-relaxed text-sub">
             シャンポン待ちをロンで完成させた刻子は、明刻として数えます。
           </p>
+        </section>
+
+        <section id="special" className="scroll-mt-24 order-last">
+          <h2 className="font-tile text-[28px] font-extrabold">特別なケース</h2>
+          <dl className="mt-6 max-w-[64ch] space-y-5 text-[15px] leading-[1.9]">
+            {[
+              [
+                'ダブロン',
+                '1枚の捨て牌で2人が同時にロンすること。振り込んだ人が2人それぞれに払います。本場と供託のリーチ棒は、振り込んだ人の次の番に近い人（頭ハネ）がもらいます。3人同時なら流局（三家和）です。',
+              ],
+              [
+                '責任払い（パオ）',
+                '大三元・大四喜・四槓子が確定する牌を鳴かせた人が、責任を負うルールです。ツモなら責任者が全額、ほかの人からロンなら振り込んだ人と半分ずつ払います。',
+              ],
+              [
+                '流し満貫',
+                '捨て牌がすべて1・9・字牌で、1枚も鳴かれずに流局したときの特別な役。満貫をツモしたのと同じ点数をもらいます。',
+              ],
+            ].map(([t, d]) => (
+              <div key={t}>
+                <dt className="font-bold">{t}</dt>
+                <dd className="text-sub">{d}</dd>
+              </div>
+            ))}
+          </dl>
         </section>
 
         <section id="table" className="scroll-mt-24">

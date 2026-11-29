@@ -1,5 +1,5 @@
 import { WIND_NAMES } from '@/lib/mahjong'
-import { roundLabel, seatWindOf, winnerRiichi } from '@/lib/game'
+import { entryRiichi, paoMultOf, roundLabel, seatWindOf } from '@/lib/game'
 import type { GameView, Replayed } from '@/lib/game'
 import { fmt, signed } from './bits'
 import { cn } from '@/lib/utils'
@@ -77,15 +77,15 @@ export function describe(h: Replayed, players: string[]) {
   if (e.type === 'draw') {
     if (e.abortive) return { title: '途中流局', detail: '' }
     const t = e.tenpai.map((p) => players[p])
-    return {
-      title: '流局',
-      detail: t.length === 0 ? '全員ノーテン' : t.length === 4 ? '全員テンパイ' : `テンパイ ${t.join('、')}`,
-    }
+    const tenpai = t.length === 0 ? '全員ノーテン' : t.length === 4 ? '全員テンパイ' : `テンパイ ${t.join('、')}`
+    const nagashi = e.nagashi ?? []
+    if (nagashi.length) return { title: `流し満貫 ${nagashi.map((p) => players[p]).join('、')}`, detail: tenpai }
+    return { title: '流局', detail: tenpai }
   }
-  const res = h.result
   const how = e.loser === null ? 'ツモ' : `${players[e.loser]}からロン`
-  let detail = ''
-  if (res?.ok) {
+  const details = e.wins.map((w, i) => {
+    const res = h.results[i]
+    if (!res?.ok) return ''
     const p = res.payment
     const pts =
       p.ron !== undefined
@@ -94,9 +94,11 @@ export function describe(h: Replayed, players: string[]) {
           ? `${fmt(p.childPays!)}点オール`
           : `${fmt(p.childPays!)} / ${fmt(p.dealerPays)}点`
     const hf = res.yakumanMult > 0 ? res.limit : res.limit && res.han >= 5 ? `${res.han}翻 ${res.limit}` : `${res.fu}符${res.han}翻`
-    detail = `${hf}　${pts}`
-  }
-  return { title: `${players[e.winner]} ${how}${winnerRiichi(e) ? '（リーチ）' : ''}`, detail }
+    const pao = w.pao !== null && paoMultOf(w, res) > 0 ? `（${players[w.pao]}の責任払い）` : ''
+    return `${e.wins.length > 1 ? `${players[w.winner]} ` : ''}${hf}　${pts}${pao}`
+  })
+  const names = e.wins.map((w) => `${players[w.winner]}${entryRiichi(w) ? '（リーチ）' : ''}`).join('と')
+  return { title: `${names} ${how}${e.wins.length > 1 ? '（ダブロン）' : ''}`, detail: details.filter(Boolean).join(' / ') }
 }
 
 export function HistoryList({

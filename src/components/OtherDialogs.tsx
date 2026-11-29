@@ -102,7 +102,7 @@ export function DrawDialog({
           />
           {ev.abortive ? (
             <p className="text-sm leading-relaxed text-sub">
-              九種九牌・四風連打・四家立直・四開槓などで局が流れたときに選びます。点数は動かず、親はそのままで本場が1つ増えます。
+              九種九牌・四風連打・四家立直・四開槓・三家和（3人が同時にロン）などで局が流れたときに選びます。点数は動かず、親はそのままで本場が1つ増えます。
             </p>
           ) : (
             <Field label="テンパイしていた人" hint="ノーテンの人がテンパイの人へ合計3,000点を払います">
@@ -114,6 +114,26 @@ export function DrawDialog({
                   </Chip>
                 ))}
               </div>
+            </Field>
+          )}
+          {!ev.abortive && (
+            <Field label="流し満貫" hint="捨て牌が全部么九牌で、1枚も鳴かれずに流局した人">
+              <div className="flex flex-wrap gap-2">
+                {players.map((name, i) => (
+                  <Chip
+                    key={`n${i}`}
+                    active={(ev.nagashi ?? []).includes(i)}
+                    onClick={() => setEv({ ...ev, nagashi: toggle(ev.nagashi ?? [], i) })}
+                  >
+                    {name}
+                  </Chip>
+                ))}
+              </div>
+              {(ev.nagashi ?? []).length > 0 && (
+                <p className="text-xs leading-relaxed text-sub">
+                  満貫のツモと同じ点数をもらいます。このときノーテン罰符の支払いはありません。親が続けるかはテンパイで決まります。
+                </p>
+              )}
             </Field>
           )}
           <Field label="この局でリーチした人" hint="リーチ棒は場に残り、次に和了った人がもらいます">

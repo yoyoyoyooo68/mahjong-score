@@ -12,8 +12,8 @@ import {
   WIND_NAMES,
 } from '@/lib/mahjong'
 import type { HandInput, HandTile, Meld, MeldType, ScoreResult, Situation } from '@/lib/mahjong'
-import { applyEvent, roundLabel, seatWindOf } from '@/lib/game'
-import type { GameSettings, ManualInput, RoundState, WinEvent } from '@/lib/game'
+import { applyEvent, byTurnFrom, paoMultOf, PAO_YAKU, roundLabel, seatWindOf } from '@/lib/game'
+import type { GameSettings, ManualInput, RoundState, WinEntry, WinEvent } from '@/lib/game'
 import { cn } from '@/lib/utils'
 
 export const emptySituation: Situation = {
@@ -26,16 +26,21 @@ export const emptySituation: Situation = {
   blessing: false,
 }
 
-export function newWinEvent(): WinEvent {
+const EMPTY_HAND: HandInput = { hand: [], melds: [], win: null, dora: [], ura: [], situation: emptySituation }
+
+// ドラ表示牌は同じ卓なので、2人目にも引き継ぐ
+export function newEntry(winner: number, from?: WinEntry): WinEntry {
   return {
-    type: 'win',
-    winner: -1,
-    loser: -1,
+    winner,
     mode: 'tiles',
-    hand: { hand: [], melds: [], win: null, dora: [], ura: [], situation: { ...emptySituation } },
+    hand: { ...EMPTY_HAND, dora: from?.hand.dora ?? [], ura: from?.hand.ura ?? [], situation: { ...emptySituation } },
     manual: { han: 1, fu: 30, yakumanMult: 0, riichi: false },
-    otherRiichi: [],
+    pao: null,
   }
+}
+
+export function newWinEvent(): WinEvent {
+  return { type: 'win', loser: -1, wins: [], otherRiichi: [] }
 }
 
 type Target = 'hand' | 'win' | 'dora' | 'ura'
@@ -73,38 +78,89 @@ export function WinDialog(props: Props) {
 }
 
 // 入力内容を、現在の状況で成り立たないものを外した形に整える
-function sanitize(ev: WinEvent): WinEvent {
-  const tsumo = ev.loser === null
-  const s = ev.hand.situation
-  const hasKan = ev.hand.melds.some((m) => m.type === 'minkan' || m.type === 'ankan')
+function sanitizeEntry(w: WinEntry, tsumo: boolean): WinEntry {
+  const s = w.hand.situation
+  const hasKan = w.hand.melds.some((m) => m.type === 'minkan' || m.type === 'ankan')
   const situation: Situation = {
     ...s,
     tsumo,
     ippatsu: s.riichi > 0 && s.ippatsu,
     rinshan: tsumo && hasKan && s.rinshan,
     chankan: !tsumo && s.chankan,
-    blessing: tsumo && ev.hand.melds.length === 0 && s.blessing,
+    blessing: tsumo && w.hand.melds.length === 0 && s.blessing,
   }
   return {
+    ...w,
+    pao: w.pao === w.winner ? null : w.pao,
+    hand: { ...w.hand, ura: s.riichi > 0 ? w.hand.ura : [], situation },
+  }
+}
+
+function sanitize(ev: WinEvent): WinEvent {
+  const tsumo = ev.loser === null
+  const winners = ev.wins.map((w) => w.winner)
+  const wins = ev.wins.map((w) => sanitizeEntry(w, tsumo))
+  return {
     ...ev,
-    otherRiichi: ev.otherRiichi.filter((p) => p !== ev.winner),
-    hand: { ...ev.hand, ura: s.riichi > 0 ? ev.hand.ura : [], situation },
+    wins: tsumo || ev.loser === -1 ? wins : [...wins].sort(byTurnFrom(ev.loser!)),
+    otherRiichi: ev.otherRiichi.filter((p) => !winners.includes(p)),
   }
 }
 
 function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete, onClose }: Props) {
   const [ev, setEv] = useState<WinEvent>(initial)
-  const [target, setTarget] = useState<Target>(initial.hand.win ? 'dora' : 'hand')
+  const [multi, setMulti] = useState(initial.wins.length > 1)
+  const [active, setActive] = useState(0)
+  const [target, setTarget] = useState<Target>(initial.wins[0]?.hand.win ? 'dora' : 'hand')
   const [meldMode, setMeldMode] = useState<MeldType | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [winnerNotice, setWinnerNotice] = useState<string | null>(null)
   const rules = settings.rules
   const dealer = round.kyoku
-  const h = ev.hand
+  const activeIdx = Math.min(active, Math.max(0, ev.wins.length - 1))
+  const entry: WinEntry | undefined = ev.wins[activeIdx]
+  const h = entry?.hand ?? EMPTY_HAND
   const need = 13 - h.melds.length * 3
+  const tsumo = ev.loser === null
 
-  const setHand = (fn: (h: HandInput) => HandInput) => setEv((e) => ({ ...e, hand: fn(e.hand) }))
+  const setEntry = (fn: (w: WinEntry) => WinEntry) =>
+    setEv((e) => ({ ...e, wins: e.wins.map((w, i) => (i === activeIdx ? fn(w) : w)) }))
+  const setHand = (fn: (h: HandInput) => HandInput) => setEntry((w) => ({ ...w, hand: fn(w.hand) }))
+  // ドラ・裏ドラ表示牌は和了った全員で共通
+  const setIndicators = (key: 'dora' | 'ura', fn: (list: number[]) => number[]) =>
+    setEv((e) => ({ ...e, wins: e.wins.map((w) => ({ ...w, hand: { ...w.hand, [key]: fn(w.hand[key]) } })) }))
   const setSit = (patch: Partial<Situation>) => setHand((h) => ({ ...h, situation: { ...h.situation, ...patch } }))
-  const setManual = (patch: Partial<ManualInput>) => setEv((e) => ({ ...e, manual: { ...e.manual, ...patch } }))
+  const setManual = (patch: Partial<ManualInput>) => setEntry((w) => ({ ...w, manual: { ...w.manual, ...patch } }))
+
+  const switchTo = (i: number) => {
+    setActive(i)
+    setMeldMode(null)
+    setNotice(null)
+    setTarget(ev.wins[i]?.hand.win ? 'dora' : 'hand')
+  }
+
+  const chooseWinner = (i: number) => {
+    setWinnerNotice(null)
+    const exists = ev.wins.findIndex((w) => w.winner === i)
+    if (!multi || tsumo) {
+      // 1人だけ：選び直したら手牌はそのまま引き継ぐ
+      const base = ev.wins[0]
+      setEv((e) => ({ ...e, wins: [base ? { ...base, winner: i, pao: null } : newEntry(i)] }))
+      switchTo(0)
+      return
+    }
+    if (exists >= 0) {
+      setEv((e) => ({ ...e, wins: e.wins.filter((w) => w.winner !== i) }))
+      switchTo(0)
+      return
+    }
+    if (ev.wins.length >= 2) {
+      setWinnerNotice('3人が同時にロンしたときは流局（三家和）です。「流局を記録」から途中流局を選んでください。')
+      return
+    }
+    setEv((e) => ({ ...e, wins: [...e.wins, newEntry(i, e.wins[0])] }))
+    switchTo(ev.wins.length)
+  }
 
   // 使った枚数（牌は各4枚、赤は各1枚）
   const used = useMemo(() => {
@@ -157,20 +213,34 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
       setTarget('dora')
     } else if (target === 'dora') {
       if (h.dora.length >= 5) return
-      setHand((x) => ({ ...x, dora: [...x.dora, t] }))
+      setIndicators('dora', (d) => [...d, t])
     } else {
       if (h.ura.length >= 5) return
-      setHand((x) => ({ ...x, ura: [...x.ura, t] }))
+      setIndicators('ura', (d) => [...d, t])
     }
   }
 
   const clean = sanitize(ev)
-  const ready = ev.winner >= 0 && ev.loser !== -1
+  const ready = ev.wins.length > 0 && ev.loser !== -1
   const preview = ready ? applyEvent(clean, round, rules) : null
-  const result = preview?.result ?? null
-  const winnerIsDealer = ev.winner === dealer
-  const tsumo = ev.loser === null
+  // clean は頭ハネ順に並び替えているので、winner で対応づける
+  const resultOf = (winner: number) => {
+    const i = clean.wins.findIndex((w) => w.winner === winner)
+    return preview && i >= 0 ? preview.results[i] : null
+  }
+  const result = entry ? resultOf(entry.winner) : null
+  const allOk = !!preview && preview.results.length > 0 && preview.results.every((r) => r.ok)
+  const winnerIsDealer = entry?.winner === dealer
   const hasKan = h.melds.some((m) => m.type !== 'chi' && m.type !== 'pon')
+  const paoEligible =
+    !!entry &&
+    !!result?.ok &&
+    result.yakumanMult > 0 &&
+    (entry.mode === 'manual' || result.yaku.some((y) => PAO_YAKU.includes(y.name)))
+  const winnerIds = ev.wins.map((w) => w.winner)
+  const head = clean.wins[0]?.winner
+
+  const cleanSit = entry ? sanitizeEntry(entry, tsumo).hand.situation : emptySituation
 
   const save = () => onSave(clean)
 
@@ -188,51 +258,126 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
 
         <div className="space-y-7 px-7 py-6">
           <div className="grid gap-6 lg:grid-cols-2">
-            <Field label="和了った人">
-              <div className="flex flex-wrap gap-2">
-                {players.map((name, i) => (
-                  <Chip
-                    key={i}
-                    active={ev.winner === i}
-                    onClick={() => setEv((e) => ({ ...e, winner: i, loser: e.loser === i ? -1 : e.loser }))}
-                  >
-                    <span className="font-tile text-xs text-sub">{WIND_NAMES[seatWindOf(i, dealer)]}</span>
-                    {name}
-                  </Chip>
-                ))}
-              </div>
-            </Field>
             <Field label="和了り方">
-              <div className="flex flex-wrap items-center gap-2">
-                <Chip active={tsumo} onClick={() => setEv((e) => ({ ...e, loser: null }))}>
-                  ツモ（自分で引いた）
-                </Chip>
-                {players.map((name, i) =>
-                  i === ev.winner ? null : (
-                    <Chip key={i} active={ev.loser === i} onClick={() => setEv((e) => ({ ...e, loser: i }))}>
-                      {name}からロン
-                    </Chip>
-                  ),
-                )}
-              </div>
+              <Segmented
+                value={ev.loser === null ? 'tsumo' : 'ron'}
+                onChange={(v) => {
+                  setWinnerNotice(null)
+                  if (v === 'tsumo') {
+                    setMulti(false)
+                    setEv((e) => ({ ...e, loser: null, wins: e.wins.slice(0, 1) }))
+                    switchTo(0)
+                  } else setEv((e) => ({ ...e, loser: -1 }))
+                }}
+                options={[
+                  { value: 'ron', label: 'ロン（人の捨て牌で）' },
+                  { value: 'tsumo', label: 'ツモ（自分で引いた）' },
+                ]}
+              />
             </Field>
+            {!tsumo && (
+              <Field label="振り込んだ人">
+                <div className="flex flex-wrap gap-2">
+                  {players.map((name, i) => (
+                    <Chip
+                      key={i}
+                      active={ev.loser === i}
+                      disabled={winnerIds.includes(i)}
+                      onClick={() => setEv((e) => ({ ...e, loser: i }))}
+                    >
+                      {name}
+                    </Chip>
+                  ))}
+                </div>
+              </Field>
+            )}
           </div>
 
+          <Field
+            label="和了った人"
+            hint={!tsumo && (multi ? '2人まで選べます' : '同じ牌で2人がロンしたら「ダブロン」をオンに')}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              {players.map((name, i) => (
+                <Chip
+                  key={i}
+                  active={winnerIds.includes(i)}
+                  disabled={ev.loser === i}
+                  onClick={() => chooseWinner(i)}
+                >
+                  <span className="font-tile text-xs text-sub">{WIND_NAMES[seatWindOf(i, dealer)]}</span>
+                  {name}
+                </Chip>
+              ))}
+              {!tsumo && (
+                <label className="ml-2 flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-[var(--felt)]"
+                    checked={multi}
+                    onChange={(e) => {
+                      setMulti(e.target.checked)
+                      setWinnerNotice(null)
+                      if (!e.target.checked) {
+                        setEv((x) => ({ ...x, wins: x.wins.slice(0, 1) }))
+                        switchTo(0)
+                      }
+                    }}
+                  />
+                  ダブロン
+                </label>
+              )}
+            </div>
+            {winnerNotice && <p className="text-sm font-bold text-shu">{winnerNotice}</p>}
+          </Field>
+
+          {ev.wins.length > 1 && (
+            <div className="flex gap-1 border-b border-line" role="tablist" aria-label="手牌を入力する人">
+              {ev.wins.map((w, i) => {
+                const r = resultOf(w.winner)
+                return (
+                  <button
+                    key={w.winner}
+                    type="button"
+                    role="tab"
+                    aria-selected={i === activeIdx}
+                    onClick={() => switchTo(i)}
+                    className={cn(
+                      'relative -mb-px flex items-center gap-2 border-b-2 px-4 pb-2.5 pt-1 text-sm',
+                      i === activeIdx ? 'border-ink font-bold text-ink' : 'border-transparent text-sub hover:text-ink',
+                    )}
+                  >
+                    {players[w.winner]}の手
+                    <span className={cn('text-xs font-normal', r?.ok ? 'text-felt' : 'text-sub')}>
+                      {r?.ok ? '計算済み' : '入力中'}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {!entry ? (
+            <p className="rounded-lg bg-wash px-5 py-4 text-sm text-sub">和了った人を選ぶと、手牌を入力できます。</p>
+          ) : (
+          <>
           <div className="flex items-center justify-between border-t border-line pt-6">
             <Segmented
-              value={ev.mode}
-              onChange={(mode) => setEv((e) => ({ ...e, mode }))}
+              value={entry.mode}
+              onChange={(mode) => setEntry((w) => ({ ...w, mode }))}
               options={[
                 { value: 'tiles', label: '牌で入力' },
                 { value: 'manual', label: '翻と符で入力' },
               ]}
             />
-            {ev.mode === 'tiles' && (
+            {entry.mode === 'tiles' && (
               <button
                 type="button"
                 className="text-sm text-sub underline-offset-4 hover:text-ink hover:underline"
                 onClick={() => {
-                  setHand((x) => ({ ...x, hand: [], melds: [], win: null, dora: [], ura: [] }))
+                  setHand((x) => ({ ...x, hand: [], melds: [], win: null }))
+                  setIndicators('dora', () => [])
+                  setIndicators('ura', () => [])
                   setTarget('hand')
                 }}
               >
@@ -241,7 +386,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
             )}
           </div>
 
-          {ev.mode === 'tiles' ? (
+          {entry.mode === 'tiles' ? (
             <>
               <div className="space-y-1 rounded-lg border border-line">
                 <Slot
@@ -338,7 +483,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
                       key={i}
                       t={t}
                       title="クリックで外す"
-                      onClick={() => setHand((y) => ({ ...y, dora: y.dora.filter((_, j) => j !== i) }))}
+                      onClick={() => setIndicators('dora', (d) => d.filter((_, j) => j !== i))}
                     />
                   ))}
                 </Slot>
@@ -359,7 +504,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
                         key={i}
                         t={t}
                         title="クリックで外す"
-                        onClick={() => setHand((y) => ({ ...y, ura: y.ura.filter((_, j) => j !== i) }))}
+                        onClick={() => setIndicators('ura', (d) => d.filter((_, j) => j !== i))}
                       />
                     ))}
                   </Slot>
@@ -398,7 +543,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
                     {tsumo ? '海底（最後の牌でツモ）' : '河底（最後の捨て牌でロン）'}
                   </Chip>
                   <Chip
-                    active={clean.hand.situation.rinshan}
+                    active={cleanSit.rinshan}
                     disabled={!tsumo || !hasKan}
                     title="槓したあとの補充の牌で和了（ツモ・槓が必要）"
                     onClick={() => setSit({ rinshan: !h.situation.rinshan })}
@@ -406,7 +551,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
                     嶺上開花
                   </Chip>
                   <Chip
-                    active={clean.hand.situation.chankan}
+                    active={cleanSit.chankan}
                     disabled={tsumo}
                     title="他の人が加槓した牌でロン"
                     onClick={() => setSit({ chankan: !h.situation.chankan })}
@@ -414,7 +559,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
                     槍槓
                   </Chip>
                   <Chip
-                    active={clean.hand.situation.blessing}
+                    active={cleanSit.blessing}
                     disabled={!tsumo || h.melds.length > 0}
                     title="配牌（または最初のツモ）で和了"
                     onClick={() => setSit({ blessing: !h.situation.blessing })}
@@ -425,13 +570,35 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
               </Field>
             </>
           ) : (
-            <ManualEditor manual={ev.manual} onChange={setManual} />
+            <ManualEditor manual={entry.manual} onChange={setManual} />
+          )}
+
+          {(paoEligible || entry.pao !== null) && (
+            <Field label="責任払い（パオ）" hint="大三元・大四喜・四槓子が確定する牌を鳴かせた人がいれば選びます">
+              <div className="flex flex-wrap gap-2">
+                <Chip active={entry.pao === null} onClick={() => setEntry((w) => ({ ...w, pao: null }))}>
+                  なし
+                </Chip>
+                {players.map((name, i) =>
+                  i === entry.winner ? null : (
+                    <Chip key={i} active={entry.pao === i} onClick={() => setEntry((w) => ({ ...w, pao: i }))}>
+                      {name}
+                    </Chip>
+                  ),
+                )}
+              </div>
+              <p className="text-xs leading-relaxed text-sub">
+                ツモなら責任者が全額、ロンなら振り込んだ人と半分ずつ払います。ほかの役満と重なったときは、その役満分だけが対象です。
+              </p>
+            </Field>
+          )}
+          </>
           )}
 
           <Field label="和了った人以外でリーチした人" hint="リーチ棒1,000点は和了った人がもらいます">
             <div className="flex flex-wrap gap-2">
               {players.map((name, i) =>
-                i === ev.winner ? null : (
+                winnerIds.includes(i) ? null : (
                   <Chip
                     key={i}
                     active={ev.otherRiichi.includes(i)}
@@ -453,7 +620,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
         </div>
       </div>
 
-        {ev.mode === 'tiles' && (
+        {entry?.mode === 'tiles' && (
           <Palette
             used={used}
             aka={rules.aka}
@@ -473,14 +640,37 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
       <aside className="flex w-full shrink-0 flex-col border-t border-line bg-wash md:w-[360px] md:border-l md:border-t-0">
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
           {!ready ? (
-            <p className="text-sm leading-relaxed text-sub">和了った人と和了り方を選ぶと、ここに点数が出ます。</p>
-          ) : !result?.ok ? (
-            <div className="space-y-2">
-              <p className="text-sm font-bold text-ink">まだ計算できません</p>
-              <p className="text-sm leading-relaxed text-sub">{result && !result.ok ? result.reason : ''}</p>
-            </div>
+            <p className="text-sm leading-relaxed text-sub">和了り方と和了った人を選ぶと、ここに点数が出ます。</p>
           ) : (
-            <ResultView result={result} deltas={preview!.deltas} players={players} round={round} winner={ev.winner} />
+            <div className="space-y-7">
+              {ev.wins.length > 1 && (
+                <p className="text-xs leading-relaxed text-sub">
+                  ダブロンです。本場と供託は、振り込んだ人の次に近い{head !== undefined ? players[head] : ''}がもらいます。
+                </p>
+              )}
+              {!result?.ok ? (
+                <div className="space-y-2">
+                  <p className="text-sm font-bold text-ink">
+                    {ev.wins.length > 1 && entry ? `${players[entry.winner]}の手は` : ''}まだ計算できません
+                  </p>
+                  <p className="text-sm leading-relaxed text-sub">{result && !result.ok ? result.reason : ''}</p>
+                </div>
+              ) : (
+                <ResultView result={result} round={round} winner={entry!.winner} name={ev.wins.length > 1 ? players[entry!.winner] : null}>
+                  {allOk && (
+                    <DeltaList
+                      deltas={preview!.deltas}
+                      players={players}
+                      round={round}
+                      notes={clean.wins.flatMap((w) => {
+                        const r = resultOf(w.winner)
+                        return r?.ok && paoMultOf(w, r) > 0 ? [`${players[w.pao!]}の責任払いを含みます。`] : []
+                      })}
+                    />
+                  )}
+                </ResultView>
+              )}
+            </div>
           )}
         </div>
         <div className="flex items-center gap-2 border-t border-line px-6 py-4">
@@ -498,7 +688,7 @@ function WinEditor({ initial, round, players, settings, isEdit, onSave, onDelete
           </button>
           <button
             type="button"
-            disabled={!result?.ok}
+            disabled={!allOk}
             onClick={save}
             className="h-10 rounded-md bg-felt px-5 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-felt focus-visible:ring-offset-2"
           >
@@ -757,18 +947,62 @@ function ManualEditor({ manual, onChange }: { manual: ManualInput; onChange: (p:
 }
 
 
-export function ResultView({
-  result,
+function DeltaList({
   deltas,
   players,
   round,
-  winner,
+  notes,
 }: {
-  result: ScoreResult
   deltas: number[]
   players: string[]
   round: RoundState
+  notes: string[]
+}) {
+  return (
+    <div>
+      <h4 className="mb-2 text-xs font-bold text-sub">点数の動き</h4>
+      <ul className="divide-y divide-line rounded-md border border-line bg-white">
+        {players.map((name, i) => (
+          <li key={i} className="flex items-center justify-between px-3 py-2 text-sm">
+            <span>
+              {name}
+              {i === round.kyoku && <span className="ml-1.5 text-xs text-sub">親</span>}
+            </span>
+            <span className={cn('num font-bold', deltas[i] > 0 ? 'text-felt' : deltas[i] < 0 ? 'text-shu' : 'text-sub')}>
+              {signed(deltas[i])}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {(round.honba > 0 || round.pot > 0 || notes.length > 0) && (
+        <p className="mt-2 text-xs leading-relaxed text-sub">
+          {(round.honba > 0 || round.pot > 0) && (
+            <>
+              {round.honba > 0 && `${round.honba}本場の${fmt(round.honba * 300)}点`}
+              {round.honba > 0 && round.pot > 0 && 'と、'}
+              {round.pot > 0 && `供託のリーチ棒${fmt(round.pot)}点`}
+              を含みます。
+            </>
+          )}
+          {notes.join('')}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function ResultView({
+  result,
+  round,
+  winner,
+  name,
+  children,
+}: {
+  result: ScoreResult
+  round: RoundState
   winner: number
+  name: string | null
+  children?: ReactNode
 }) {
   const p = result.payment
   const tsumo = p.ron === undefined
@@ -788,6 +1022,7 @@ export function ResultView({
   return (
     <div className="space-y-7">
       <div>
+        {name && <p className="mb-2 text-sm font-bold">{name}</p>}
         <p className="num whitespace-nowrap font-sans text-[34px] font-bold leading-none tracking-tight text-ink">{headline}</p>
         <p className="mt-2 text-sm text-sub">
           {sub}
@@ -795,30 +1030,7 @@ export function ResultView({
         </p>
       </div>
 
-      <div>
-        <h4 className="mb-2 text-xs font-bold text-sub">点数の動き</h4>
-        <ul className="divide-y divide-line rounded-md border border-line bg-white">
-          {players.map((name, i) => (
-            <li key={i} className="flex items-center justify-between px-3 py-2 text-sm">
-              <span>
-                {name}
-                {i === round.kyoku && <span className="ml-1.5 text-xs text-sub">親</span>}
-              </span>
-              <span className={cn('num font-bold', deltas[i] > 0 ? 'text-felt' : deltas[i] < 0 ? 'text-shu' : 'text-sub')}>
-                {signed(deltas[i])}
-              </span>
-            </li>
-          ))}
-        </ul>
-        {(round.honba > 0 || round.pot > 0) && (
-          <p className="mt-2 text-xs leading-relaxed text-sub">
-            {round.honba > 0 && `${round.honba}本場の${fmt(round.honba * 300)}点`}
-            {round.honba > 0 && round.pot > 0 && 'と、'}
-            {round.pot > 0 && `供託のリーチ棒${fmt(round.pot)}点`}
-            を含みます。
-          </p>
-        )}
-      </div>
+      {children}
 
       {result.yaku.length > 0 && (
         <div>

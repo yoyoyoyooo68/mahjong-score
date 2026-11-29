@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { calculate, DEFAULT_RULES } from '../src/lib/mahjong.ts'
 import type { HandInput, Meld } from '../src/lib/mahjong.ts'
 import { replay } from '../src/lib/game.ts'
+import type { DrawEvent, WinEvent } from '../src/lib/game.ts'
 
 // "123m456p789s11z" 形式 → 牌
 function parse(s: string) {
@@ -88,14 +89,50 @@ test('純正九蓮', () => {
   const r = calculate(hand('1112345678999m', '5m'), child, R) as any
   assert.equal(r.yakumanMult, 2)
 })
+const settings = { length: 'hanchan' as const, startPoints: 25000, tobi: true, rules: R }
+const manual = (winner: number, han: number, fu = 30, yakumanMult = 0, pao: number | null = null) => ({
+  winner, mode: 'manual' as const, hand: hand('', '1m'), manual: { han, fu, yakumanMult, riichi: false }, pao,
+})
+const draw = (o: Partial<DrawEvent> = {}): DrawEvent => ({ type: 'draw', abortive: false, tenpai: [], riichi: [], nagashi: [], ...o })
+
 test('対局の進行：子ロン→親流れ、本場、供託', () => {
-  const settings = { length: 'hanchan' as const, startPoints: 25000, tobi: true, rules: R }
-  const e1 = { type: 'draw' as const, abortive: false, tenpai: [1], riichi: [1] }
-  const e2 = { type: 'win' as const, winner: 2, loser: 3, mode: 'manual' as const, hand: hand('', '1m'), manual: { han: 1, fu: 30, yakumanMult: 0, riichi: false }, otherRiichi: [] }
+  const e1 = draw({ tenpai: [1], riichi: [1] })
+  const e2: WinEvent = { type: 'win', loser: 3, wins: [manual(2, 1)], otherRiichi: [] }
   const v = replay([e1, e2], settings)
-  // e1: 親(0)ノーテン → 東2局1本場, 1が+3000-1000
   assert.deepEqual(v.history[0].deltas, [-1000, 2000, -1000, -1000])
-  // e2: 東2局1本場 子2が3からロン1000+300 +供託1000
   assert.deepEqual(v.history[1].deltas, [0, 0, 2300, -1300])
   assert.equal(v.current.kyoku, 2); assert.equal(v.current.honba, 0); assert.equal(v.current.pot, 0)
+})
+test('ダブロン：本場と供託は頭ハネの人だけ', () => {
+  const e1 = draw({ tenpai: [0], riichi: [2] }) // 親テンパイ連荘 → 東1局1本場、供託1本
+  const e2: WinEvent = { type: 'win', loser: 3, wins: [manual(2, 2), manual(1, 1)], otherRiichi: [] }
+  const v = replay([e1, e2], settings)
+  // Dの次はA→B→C なので B が頭ハネ
+  assert.deepEqual(v.history[1].deltas, [0, 2300, 2000, -3300])
+  assert.equal(v.current.kyoku, 1); assert.equal(v.current.honba, 0); assert.equal(v.current.pot, 0)
+})
+test('ダブロンに親がいれば連荘', () => {
+  const e: WinEvent = { type: 'win', loser: 3, wins: [manual(0, 1), manual(1, 1)], otherRiichi: [] }
+  const v = replay([e], settings)
+  assert.equal(v.current.kyoku, 0); assert.equal(v.current.honba, 1)
+})
+test('パオ：ツモは責任者が全額', () => {
+  const e: WinEvent = { type: 'win', loser: null, wins: [manual(1, 13, 30, 1, 2)], otherRiichi: [] }
+  assert.deepEqual(replay([e], settings).history[0].deltas, [0, 32000, -32000, 0])
+})
+test('パオ：ロンは放銃者と折半', () => {
+  const e: WinEvent = { type: 'win', loser: 3, wins: [manual(1, 13, 30, 1, 2)], otherRiichi: [] }
+  assert.deepEqual(replay([e], settings).history[0].deltas, [0, 32000, -16000, -16000])
+})
+test('パオ：複合役満は責任払いの役満分だけ', () => {
+  const melds: Meld[] = [{ type: 'pon', t: 31, red: 0 }, { type: 'pon', t: 32, red: 0 }]
+  const w = { winner: 1, mode: 'tiles' as const, hand: hand('777z111z2z', '2z', { melds }), manual: { han: 1, fu: 30, yakumanMult: 0, riichi: false }, pao: 2 }
+  const e: WinEvent = { type: 'win', loser: 3, wins: [w], otherRiichi: [] }
+  // 大三元(パオ) + 字一色 = 64,000。パオ分32,000を折半
+  assert.deepEqual(replay([e], settings).history[0].deltas, [0, 64000, -16000, -48000])
+})
+test('流し満貫：満貫ツモの支払い、親テンパイなら連荘', () => {
+  const v = replay([draw({ tenpai: [0], nagashi: [1] })], settings)
+  assert.deepEqual(v.history[0].deltas, [-4000, 8000, -2000, -2000])
+  assert.equal(v.current.kyoku, 0); assert.equal(v.current.honba, 1)
 })

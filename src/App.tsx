@@ -143,7 +143,7 @@ export default function App() {
             <DropdownMenuItem
               className="flex-col items-start gap-0.5 px-3 py-2.5"
               onSelect={() =>
-                setEditing({ kind: 'draw', index: null, event: { type: 'draw', abortive: false, tenpai: [], riichi: [] } })
+                setEditing({ kind: 'draw', index: null, event: { type: 'draw', abortive: false, tenpai: [], riichi: [], nagashi: [] } })
               }
             >
               <span className="text-sm font-bold">流局を記録</span>
