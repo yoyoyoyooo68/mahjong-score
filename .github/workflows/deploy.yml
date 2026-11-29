@@ -1,0 +1,41 @@
+name: deploy
+
+# main に push したら、点数計算のテストを通してから docs/index.html（1ファイルに書き出したアプリ）を公開する
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # テストは Node の標準機能だけで動くので、依存のインストールは不要
+      - run: node --test tests/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs
+
+  # 公開は別ジョブにする（同じジョブ内だと、上げた成果物が見つからず失敗することがあるため）
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
